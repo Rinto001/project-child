@@ -1,0 +1,118 @@
+from django.shortcuts import render, redirect, get_object_or_404
+from django.contrib.auth import login, authenticate, logout
+from django.contrib.auth.decorators import login_required
+from django.contrib import messages
+from .forms import RegisterForm, ChildForm, AppointmentForm
+from .models import Child, Vaccine, VaccinationRecord, Appointment
+from django.utils import timezone
+from datetime import timedelta
+from django.core.mail import send_mail
+
+def home(request):
+    return render(request, 'clinic/home.html')
+
+def register_view(request):
+    if request.method=='POST':
+        form = RegisterForm(request.POST)
+        if form.is_valid():
+            user = form.save()
+            login(request,user)
+            return redirect('dashboard')
+    else:
+        form = RegisterForm()
+    return render(request,'clinic/register.html',{'form':form})
+
+from django.contrib.auth.forms import AuthenticationForm
+
+def login_view(request):
+    if request.method=='POST':
+        form = AuthenticationForm(request,data=request.POST)
+        if form.is_valid():
+            user = form.get_user()
+            login(request,user)
+            return redirect('dashboard')
+    else:
+        form = AuthenticationForm()
+    return render(request,'clinic/login.html',{'form':form})
+
+@login_required
+def dashboard(request):
+    children = request.user.children.all()
+    appointments = Appointment.objects.filter(parent=request.user).order_by('date_time')[:5]
+    # upcoming due vaccines for this user's children
+    due = VaccinationRecord.objects.filter(child__parent=request.user, completed=False).order_by('due_date')[:5]
+    return render(request,'clinic/dashboard.html',{'children':children,'appointments':appointments,'due':due})
+
+@login_required
+def add_child(request):
+    if request.method=='POST':
+        form = ChildForm(request.POST)
+        if form.is_valid():
+            child = form.save(commit=False)
+            child.parent = request.user
+            child.save()
+            # create vaccination schedule (example: seed few vaccines)
+            seed_vaccines = Vaccine.objects.all()[:5]
+            from datetime import date
+            for v in seed_vaccines:
+                # simple schedule: recommended_age_weeks after dob
+                due = child.dob + timedelta(weeks=v.recommended_age_weeks)
+                VaccinationRecord.objects.create(child=child, vaccine=v, due_date=due)
+            messages.success(request,'Child added and schedule created')
+            return redirect('child_list')
+    else:
+        form = ChildForm()
+    return render(request,'clinic/add_child.html',{'form':form})
+
+@login_required
+def child_list(request):
+    children = request.user.children.all()
+    return render(request,'clinic/child_list.html',{'children':children})
+
+@login_required
+def child_detail(request, pk):
+    child = get_object_or_404(Child, pk=pk, parent=request.user)
+    records = child.vaccinations.all().order_by('due_date')
+    return render(request,'clinic/child_detail.html',{'child':child,'records':records})
+
+@login_required
+def mark_vaccinated(request, record_id):
+    rec = get_object_or_404(VaccinationRecord, id=record_id, child__parent=request.user)
+    rec.completed = True
+    rec.given_on = timezone.now().date()
+    rec.save()
+    messages.success(request,'Marked vaccinated')
+    return redirect('child_detail', pk=rec.child.id)
+
+@login_required
+def book_appointment(request):
+    if request.method=='POST':
+        form = AppointmentForm(request.POST)
+        form.fields['child'].queryset = request.user.children.all()
+        if form.is_valid():
+            appt = form.save(commit=False)
+            appt.parent = request.user
+            appt.save()
+            messages.success(request,'Appointment requested')
+            return redirect('appointments')
+    else:
+        form = AppointmentForm()
+        form.fields['child'].queryset = request.user.children.all()
+    return render(request,'clinic/book_appointment.html',{'form':form})
+
+@login_required
+def appointments(request):
+    appts = Appointment.objects.filter(parent=request.user).order_by('-booked_on')
+    return render(request,'clinic/appointments.html',{'appts':appts})
+
+# simple endpoint to manually trigger reminders (for demo)
+@login_required
+def send_reminders(request):
+    # find due vaccinations within 7 days and not reminder_sent
+    upcoming = VaccinationRecord.objects.filter(completed=False, reminder_sent=False, due_date__lte=timezone.now().date()+timedelta(days=7))
+    count = 0
+    for rec in upcoming:
+        parent_email = rec.child.parent.email
+        if parent_email:
+            send_mail(
+                subject=f"Vaccine due for {rec.child.name}",

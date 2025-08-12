@@ -1,0 +1,40 @@
+from django.db import models
+from django.contrib.auth.models import User
+from django.utils import timezone
+
+class Child(models.Model):
+    parent = models.ForeignKey(User, on_delete=models.CASCADE, related_name='children')
+    name = models.CharField(max_length=100)
+    dob = models.DateField()  # date of birth
+    gender = models.CharField(max_length=10, choices=(('M','Male'),('F','Female'),('O','Other')))
+    created_at = models.DateTimeField(auto_now_add=True)
+    def __str__(self):
+        return f"{self.name} ({self.parent.username})"
+
+class Vaccine(models.Model):
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+    recommended_age_weeks = models.IntegerField(help_text='Recommended age in weeks')
+    def __str__(self):
+        return self.name
+
+class VaccinationRecord(models.Model):
+    child = models.ForeignKey(Child, on_delete=models.CASCADE, related_name='vaccinations')
+    vaccine = models.ForeignKey(Vaccine, on_delete=models.CASCADE)
+    given_on = models.DateField(null=True, blank=True)
+    due_date = models.DateField()
+    notes = models.TextField(blank=True)
+    completed = models.BooleanField(default=False)
+    reminder_sent = models.BooleanField(default=False)
+    def __str__(self):
+        return f"{self.child.name} - {self.vaccine.name}"
+
+class Appointment(models.Model):
+    child = models.ForeignKey(Child, on_delete=models.CASCADE)
+    parent = models.ForeignKey(User, on_delete=models.CASCADE)
+    date_time = models.DateTimeField()
+    booked_on = models.DateTimeField(auto_now_add=True)
+    notes = models.TextField(blank=True)
+    confirmed = models.BooleanField(default=False)
+    def __str__(self):
+        return f"Appt: {self.child.name} @ {self.date_time}"
